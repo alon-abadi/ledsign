@@ -32,6 +32,7 @@ bool serverStarted = false;
 
 void handleUpdate();
 void handleRoot();
+void handleDocs();
 void handleText();
 static void sendError(int code, const char *message);
 
@@ -257,12 +258,13 @@ static void startServer()
 {
   if (serverStarted) return;
   server.on("/", HTTP_GET, handleRoot);
+  server.on("/docs", HTTP_GET, handleDocs);
   server.on("/update", HTTP_POST, handleUpdate);
   server.on("/text", HTTP_POST, handleText);
   server.onNotFound([]() { sendError(404, "not found"); });
   server.begin();
   serverStarted = true;
-  Serial.println("HTTP server listening on port 80 (GET /, POST /update, POST /text)");
+  Serial.println("HTTP server listening on port 80 (GET /, GET /docs, POST /update, POST /text)");
 }
 
 static void applyMirror()
@@ -319,20 +321,52 @@ const char INDEX_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>LED Sign</title>
 <style>
-body{margin:0;padding:12px;font-family:system-ui,sans-serif;background:#1a1a1a;color:#eee}
+body{margin:0;font-family:system-ui,sans-serif;background:#1a1a1a;color:#eee}
+.nav{display:flex;align-items:center;gap:18px;background:#000;padding:10px 16px;border-bottom:1px solid #444}
+.brand{font-weight:bold;font-size:16px}
+.nav a{color:#9cf;text-decoration:none}
+.nav a:hover{text-decoration:underline}
+main{padding:12px;max-width:1400px;margin:0 auto}
 .tb{display:flex;gap:12px;align-items:center;margin-bottom:12px;flex-wrap:wrap}
+.palette{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:12px}
+.sw{width:28px;height:28px;border:2px solid #444;cursor:pointer;padding:0;border-radius:3px;background-clip:padding-box}
+.sw:hover{border-color:#888}
+.sw.active{border-color:#fff}
+.sw.eraser{background-color:#000;background-image:linear-gradient(45deg,#444 25%,transparent 25%,transparent 75%,#444 75%),linear-gradient(45deg,#444 25%,transparent 25%,transparent 75%,#444 75%);background-size:10px 10px;background-position:0 0,5px 5px}
 button{padding:6px 14px;font-size:14px;cursor:pointer;background:#444;color:#eee;border:1px solid #666;border-radius:3px}
 button:hover{background:#555}
 input[type=color]{width:40px;height:30px;border:1px solid #666;background:none;cursor:pointer;padding:0}
 input[type=text]{padding:6px 8px;font-size:14px;background:#222;color:#eee;border:1px solid #666;border-radius:3px}
 hr{border:none;border-top:1px solid #444;margin:16px 0}
-.wrap{overflow:auto;max-width:100%}
+.wrap{overflow-x:auto;max-width:100%;display:flex;justify-content:safe center}
 .grid{display:grid;grid-template-columns:repeat(96,12px);grid-template-rows:repeat(16,12px);gap:1px;background:#333;padding:2px;width:max-content;user-select:none;touch-action:none;border:1px solid #555}
 .cell{background:#000;cursor:crosshair}
 #status{font-size:13px;opacity:.75;margin-left:8px}
 </style>
 </head>
 <body>
+<nav class="nav">
+<span class="brand">Kunz LED dashboard</span>
+<a href="/">Dashboard</a>
+<a href="/docs">Docs</a>
+</nav>
+<main>
+<div class="palette" id="pal">
+<button class="sw eraser" title="Eraser" data-c="#000000"></button>
+<button class="sw" style="background:#ffffff" title="White" data-c="#ffffff"></button>
+<button class="sw" style="background:#808080" title="Gray" data-c="#808080"></button>
+<button class="sw" style="background:#ff0000" title="Red" data-c="#ff0000"></button>
+<button class="sw" style="background:#ff8000" title="Orange" data-c="#ff8000"></button>
+<button class="sw" style="background:#ffff00" title="Yellow" data-c="#ffff00"></button>
+<button class="sw" style="background:#00ff00" title="Green" data-c="#00ff00"></button>
+<button class="sw" style="background:#008000" title="Dark green" data-c="#008000"></button>
+<button class="sw" style="background:#00ffff" title="Cyan" data-c="#00ffff"></button>
+<button class="sw" style="background:#0000ff" title="Blue" data-c="#0000ff"></button>
+<button class="sw" style="background:#800080" title="Purple" data-c="#800080"></button>
+<button class="sw" style="background:#ff00ff" title="Magenta" data-c="#ff00ff"></button>
+<button class="sw" style="background:#ffc0cb" title="Pink" data-c="#ffc0cb"></button>
+<button class="sw" style="background:#a0522d" title="Brown" data-c="#a0522d"></button>
+</div>
 <div class="tb">
 <label>Color <input type="color" id="color" value="#ff0000"></label>
 <label><input type="checkbox" id="mirror"> Mirror</label>
@@ -343,7 +377,7 @@ hr{border:none;border-top:1px solid #444;margin:16px 0}
 <hr>
 <div class="tb">
 <label>Or text <input type="text" id="txt" maxlength="16" placeholder="HELLO" autocomplete="off"></label>
-<button id="sendTxt">Show text</button>
+<button id="sendTxt">Stamp text</button>
 </div>
 <script>
 const MX=16,MY=96;
@@ -351,6 +385,15 @@ const g=document.getElementById('g');
 const ci=document.getElementById('color');
 const mr=document.getElementById('mirror');
 const st=document.getElementById('status');
+const pal=document.getElementById('pal');
+pal.addEventListener('click',e=>{
+ const sw=e.target.closest('.sw');
+ if(!sw)return;
+ ci.value=sw.dataset.c;
+ pal.querySelectorAll('.sw.active').forEach(s=>s.classList.remove('active'));
+ sw.classList.add('active');
+});
+ci.addEventListener('input',()=>pal.querySelectorAll('.sw.active').forEach(s=>s.classList.remove('active')));
 const px=Array.from({length:MY},()=>Array(MX).fill('#000000'));
 let drawing=false,inFlight=false,dirty=false;
 async function flush(){
@@ -385,27 +428,172 @@ document.addEventListener('pointercancel',()=>drawing=false);
 document.getElementById('clr').onclick=()=>{
  for(const c of g.children)c.style.background='#000';
  for(let y=0;y<MY;y++)for(let x=0;x<MX;x++)px[y][x]='#000000';
+ lastStamp=[];
  mark();
 };
+const FONT={
+ '0':{h:7,r:[0b01110,0b10001,0b10001,0b10001,0b10001,0b10001,0b01110]},
+ '1':{h:7,r:[0b00100,0b01100,0b00100,0b00100,0b00100,0b00100,0b01110]},
+ '2':{h:7,r:[0b01110,0b10001,0b00001,0b00010,0b00100,0b01000,0b11111]},
+ '3':{h:7,r:[0b01110,0b10001,0b00001,0b00110,0b00001,0b10001,0b01110]},
+ '4':{h:7,r:[0b00010,0b00110,0b01010,0b10010,0b11111,0b00010,0b00010]},
+ '5':{h:7,r:[0b11111,0b10000,0b10000,0b11110,0b00001,0b10001,0b01110]},
+ '6':{h:7,r:[0b01110,0b10000,0b10000,0b11110,0b10001,0b10001,0b01110]},
+ '7':{h:7,r:[0b11111,0b00001,0b00010,0b00100,0b01000,0b01000,0b01000]},
+ '8':{h:7,r:[0b01110,0b10001,0b10001,0b01110,0b10001,0b10001,0b01110]},
+ '9':{h:7,r:[0b01110,0b10001,0b10001,0b01111,0b00001,0b00001,0b01110]},
+ '.':{h:2,r:[0b01100,0b01100]},
+ ' ':{h:7,r:[0,0,0,0,0,0,0]},
+ '-':{h:7,r:[0,0,0,0b11111,0,0,0]},
+ 'A':{h:7,r:[0b01110,0b10001,0b10001,0b11111,0b10001,0b10001,0b10001]},
+ 'B':{h:7,r:[0b11110,0b10001,0b10001,0b11110,0b10001,0b10001,0b11110]},
+ 'C':{h:7,r:[0b01111,0b10000,0b10000,0b10000,0b10000,0b10000,0b01111]},
+ 'D':{h:7,r:[0b11110,0b10001,0b10001,0b10001,0b10001,0b10001,0b11110]},
+ 'E':{h:7,r:[0b11111,0b10000,0b10000,0b11110,0b10000,0b10000,0b11111]},
+ 'F':{h:7,r:[0b11111,0b10000,0b10000,0b11110,0b10000,0b10000,0b10000]},
+ 'G':{h:7,r:[0b01111,0b10000,0b10000,0b10011,0b10001,0b10001,0b01111]},
+ 'H':{h:7,r:[0b10001,0b10001,0b10001,0b11111,0b10001,0b10001,0b10001]},
+ 'I':{h:7,r:[0b01110,0b00100,0b00100,0b00100,0b00100,0b00100,0b01110]},
+ 'J':{h:7,r:[0b00111,0b00010,0b00010,0b00010,0b00010,0b10010,0b01100]},
+ 'K':{h:7,r:[0b10001,0b10010,0b10100,0b11000,0b10100,0b10010,0b10001]},
+ 'L':{h:7,r:[0b10000,0b10000,0b10000,0b10000,0b10000,0b10000,0b11111]},
+ 'M':{h:7,r:[0b10001,0b11011,0b10101,0b10001,0b10001,0b10001,0b10001]},
+ 'N':{h:7,r:[0b10001,0b11001,0b10101,0b10011,0b10001,0b10001,0b10001]},
+ 'O':{h:7,r:[0b01110,0b10001,0b10001,0b10001,0b10001,0b10001,0b01110]},
+ 'P':{h:7,r:[0b11110,0b10001,0b10001,0b11110,0b10000,0b10000,0b10000]},
+ 'Q':{h:7,r:[0b01110,0b10001,0b10001,0b10001,0b10101,0b10010,0b01101]},
+ 'R':{h:7,r:[0b11110,0b10001,0b10001,0b11110,0b10100,0b10010,0b10001]},
+ 'S':{h:7,r:[0b01111,0b10000,0b10000,0b01110,0b00001,0b00001,0b11110]},
+ 'T':{h:7,r:[0b11111,0b00100,0b00100,0b00100,0b00100,0b00100,0b00100]},
+ 'U':{h:7,r:[0b10001,0b10001,0b10001,0b10001,0b10001,0b10001,0b01110]},
+ 'V':{h:7,r:[0b10001,0b10001,0b10001,0b10001,0b10001,0b01010,0b00100]},
+ 'W':{h:7,r:[0b10001,0b10001,0b10001,0b10101,0b10101,0b11011,0b10001]},
+ 'X':{h:7,r:[0b10001,0b10001,0b01010,0b00100,0b01010,0b10001,0b10001]},
+ 'Y':{h:7,r:[0b10001,0b10001,0b01010,0b00100,0b00100,0b00100,0b00100]},
+ 'Z':{h:7,r:[0b11111,0b00001,0b00010,0b00100,0b01000,0b10000,0b11111]}
+};
+const FW=5,FSP=1,FDH=7;
+function gFor(c){if(c>='a'&&c<='z')c=c.toUpperCase();return FONT[c]}
+function measureTxt(s){let t=0,any=false;for(const c of s){if(gFor(c)){t+=FW+FSP;any=true}}return any?t-FSP:0}
+function paintCell(mx,my,color){
+ if(mx<0||mx>=MX||my<0||my>=MY)return false;
+ px[my][mx]=color;
+ g.children[mx*MY+my].style.background=color;
+ return true;
+}
+let lastStamp=[];
+function drawTxt(s,color,record){
+ const totalH=measureTxt(s);
+ const yStart=Math.max(0,Math.floor((MY-totalH)/2));
+ const xStart=Math.floor((MX-FDH)/2);
+ let y=yStart;
+ for(const c of s){
+  const gp=gFor(c);
+  if(!gp)continue;
+  for(let r=0;r<gp.h;r++){
+   const row=gp.r[r];
+   for(let col=0;col<FW;col++){
+    if(!(row&(1<<(FW-1-col))))continue;
+    const mx=xStart+(gp.h-1-r),my=y+col;
+    if(paintCell(mx,my,color)&&record)record.push([mx,my]);
+   }
+  }
+  y+=FW+FSP;
+ }
+}
 const txt=document.getElementById('txt');
-async function sendText(){
+function stampText(){
  const t=txt.value.trim();
  if(!t)return;
- st.textContent='sending text...';
- try{
-  const r=await fetch('/text',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:t,color:ci.value,mirror:mr.checked})});
-  st.textContent=r.ok?'text shown':'error '+r.status;
- }catch(e){st.textContent='fail: '+e.message}
+ for(const[mx,my]of lastStamp)paintCell(mx,my,'#000000');
+ lastStamp=[];
+ drawTxt(t,ci.value,lastStamp);
+ mark();
 }
-document.getElementById('sendTxt').onclick=sendText;
-txt.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();sendText()}});
+document.getElementById('sendTxt').onclick=stampText;
+txt.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();stampText()}});
 </script>
+</main>
 </body>
 </html>)rawliteral";
 
 void handleRoot()
 {
   server.send_P(200, "text/html", INDEX_HTML);
+}
+
+const char DOCS_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Docs &mdash; Kunz LED dashboard</title>
+<style>
+body{margin:0;font-family:system-ui,sans-serif;background:#1a1a1a;color:#eee;line-height:1.5}
+.nav{display:flex;align-items:center;gap:18px;background:#000;padding:10px 16px;border-bottom:1px solid #444}
+.brand{font-weight:bold;font-size:16px}
+.nav a{color:#9cf;text-decoration:none}
+.nav a:hover{text-decoration:underline}
+main{padding:16px;max-width:780px}
+h1{margin-top:0}
+h2{margin-top:32px;border-bottom:1px solid #333;padding-bottom:4px}
+code{background:#0e0e0e;padding:2px 5px;border-radius:3px;font-family:ui-monospace,monospace;font-size:13px}
+pre{background:#0e0e0e;padding:12px;border-radius:4px;border:1px solid #333;overflow-x:auto;font-family:ui-monospace,monospace;font-size:13px;line-height:1.4}
+ul{padding-left:22px}
+</style>
+</head>
+<body>
+<nav class="nav">
+<span class="brand">Kunz LED dashboard</span>
+<a href="/">Dashboard</a>
+<a href="/docs">Docs</a>
+</nav>
+<main>
+<h1>API</h1>
+<p>The sign exposes a small HTTP API on port 80. All endpoints accept JSON and respond with JSON.</p>
+
+<h2>POST /update</h2>
+<p>Replace every pixel on the 16&times;96 matrix.</p>
+<p><b>Body</b> &mdash; a JSON array of 96 inner arrays, each containing 16 hex color strings (<code>"#rrggbb"</code>, leading <code>#</code> optional). The outer index is the long matrix axis (0&hellip;95); the inner index is the short axis (0&hellip;15).</p>
+<p><b>Optional query</b> &mdash; <code>?mirror=1</code> flips the frame along the long axis after it is written.</p>
+<p><b>Example</b>:</p>
+<pre>curl -X POST http://&lt;device-ip&gt;/update \
+  -H 'Content-Type: application/json' \
+  --data-binary @frame.json</pre>
+<p>where <code>frame.json</code> is a 96-row by 16-column array, e.g. solid red:</p>
+<pre>[
+  ["#ff0000","#ff0000", &hellip; 16 entries &hellip;],
+  &hellip; 96 rows total &hellip;
+]</pre>
+<p><b>Responses</b>:</p>
+<ul>
+<li><code>200 {"status":"ok"}</code> on success.</li>
+<li><code>400 {"error":"&lt;reason&gt;"}</code> for parse errors, wrong dimensions, or invalid hex strings.</li>
+</ul>
+
+<h2>POST /text</h2>
+<p>Render centered text using the rotated 5&times;7 font (same one used for the boot IP splash).</p>
+<p><b>Body</b>:</p>
+<pre>{
+  "text": "HELLO",
+  "color": "#00ff00",
+  "mirror": false
+}</pre>
+<ul>
+<li><code>text</code> &mdash; required string. Supports A&ndash;Z (case-insensitive), 0&ndash;9, <code>.</code>, <code>-</code>, and space. About 16 characters fit on the long axis.</li>
+<li><code>color</code> &mdash; optional hex; defaults to green.</li>
+<li><code>mirror</code> &mdash; optional boolean; defaults to false.</li>
+</ul>
+
+<h2>WiFi indicator</h2>
+<p>The first LED in the chain is reserved as a connectivity indicator &mdash; green when associated, red when not. Frames sent to <code>/update</code> and <code>/text</code> overwrite every other pixel; the indicator is restored after each frame is applied.</p>
+</main>
+</body>
+</html>)rawliteral";
+
+void handleDocs()
+{
+  server.send_P(200, "text/html", DOCS_HTML);
 }
 
 void handleUpdate()
