@@ -32,6 +32,7 @@ bool serverStarted = false;
 
 void handleUpdate();
 void handleRoot();
+void handleText();
 static void sendError(int code, const char *message);
 
 uint16_t XY(uint8_t x, uint8_t y)
@@ -108,10 +109,45 @@ const Glyph FONT_DIGITS[10] = {
 };
 const Glyph FONT_DOT = {2, {0b01100, 0b01100}};
 
+const Glyph FONT_LETTERS[26] = {
+    {7, {0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001}}, // A
+    {7, {0b11110, 0b10001, 0b10001, 0b11110, 0b10001, 0b10001, 0b11110}}, // B
+    {7, {0b01111, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b01111}}, // C
+    {7, {0b11110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11110}}, // D
+    {7, {0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b11111}}, // E
+    {7, {0b11111, 0b10000, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000}}, // F
+    {7, {0b01111, 0b10000, 0b10000, 0b10011, 0b10001, 0b10001, 0b01111}}, // G
+    {7, {0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001}}, // H
+    {7, {0b01110, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110}}, // I
+    {7, {0b00111, 0b00010, 0b00010, 0b00010, 0b00010, 0b10010, 0b01100}}, // J
+    {7, {0b10001, 0b10010, 0b10100, 0b11000, 0b10100, 0b10010, 0b10001}}, // K
+    {7, {0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111}}, // L
+    {7, {0b10001, 0b11011, 0b10101, 0b10001, 0b10001, 0b10001, 0b10001}}, // M
+    {7, {0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001}}, // N
+    {7, {0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110}}, // O
+    {7, {0b11110, 0b10001, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000}}, // P
+    {7, {0b01110, 0b10001, 0b10001, 0b10001, 0b10101, 0b10010, 0b01101}}, // Q
+    {7, {0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001}}, // R
+    {7, {0b01111, 0b10000, 0b10000, 0b01110, 0b00001, 0b00001, 0b11110}}, // S
+    {7, {0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100}}, // T
+    {7, {0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110}}, // U
+    {7, {0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100}}, // V
+    {7, {0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001}}, // W
+    {7, {0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001}}, // X
+    {7, {0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100}}, // Y
+    {7, {0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111}}, // Z
+};
+const Glyph FONT_SPACE = {7, {0, 0, 0, 0, 0, 0, 0}};
+const Glyph FONT_HYPHEN = {7, {0, 0, 0, 0b11111, 0, 0, 0}};
+
 static const Glyph *glyphFor(char c)
 {
   if (c >= '0' && c <= '9') return &FONT_DIGITS[c - '0'];
+  if (c >= 'a' && c <= 'z') c = c - 'a' + 'A';
+  if (c >= 'A' && c <= 'Z') return &FONT_LETTERS[c - 'A'];
   if (c == '.') return &FONT_DOT;
+  if (c == '-') return &FONT_HYPHEN;
+  if (c == ' ') return &FONT_SPACE;
   return nullptr;
 }
 
@@ -222,10 +258,26 @@ static void startServer()
   if (serverStarted) return;
   server.on("/", HTTP_GET, handleRoot);
   server.on("/update", HTTP_POST, handleUpdate);
+  server.on("/text", HTTP_POST, handleText);
   server.onNotFound([]() { sendError(404, "not found"); });
   server.begin();
   serverStarted = true;
-  Serial.println("HTTP server listening on port 80 (GET /, POST /update)");
+  Serial.println("HTTP server listening on port 80 (GET /, POST /update, POST /text)");
+}
+
+static void applyMirror()
+{
+  for (uint8_t x = 0; x < kMatrixWidth; x++)
+  {
+    for (uint8_t y = 0; y < kMatrixHeight / 2; y++)
+    {
+      uint16_t a = XY(x, y);
+      uint16_t b = XY(x, kMatrixHeight - 1 - y);
+      CRGB tmp = leds[a];
+      leds[a] = leds[b];
+      leds[b] = tmp;
+    }
+  }
 }
 
 static int hexNibble(char c)
@@ -272,6 +324,8 @@ body{margin:0;padding:12px;font-family:system-ui,sans-serif;background:#1a1a1a;c
 button{padding:6px 14px;font-size:14px;cursor:pointer;background:#444;color:#eee;border:1px solid #666;border-radius:3px}
 button:hover{background:#555}
 input[type=color]{width:40px;height:30px;border:1px solid #666;background:none;cursor:pointer;padding:0}
+input[type=text]{padding:6px 8px;font-size:14px;background:#222;color:#eee;border:1px solid #666;border-radius:3px}
+hr{border:none;border-top:1px solid #444;margin:16px 0}
 .wrap{overflow:auto;max-width:100%}
 .grid{display:grid;grid-template-columns:repeat(96,12px);grid-template-rows:repeat(16,12px);gap:1px;background:#333;padding:2px;width:max-content;user-select:none;touch-action:none;border:1px solid #555}
 .cell{background:#000;cursor:crosshair}
@@ -281,24 +335,46 @@ input[type=color]{width:40px;height:30px;border:1px solid #666;background:none;c
 <body>
 <div class="tb">
 <label>Color <input type="color" id="color" value="#ff0000"></label>
+<label><input type="checkbox" id="mirror"> Mirror</label>
 <button id="clr">Clear</button>
-<button id="upd">Update</button>
 <span id="status"></span>
 </div>
 <div class="wrap"><div class="grid" id="g"></div></div>
+<hr>
+<div class="tb">
+<label>Or text <input type="text" id="txt" maxlength="16" placeholder="HELLO" autocomplete="off"></label>
+<button id="sendTxt">Show text</button>
+</div>
 <script>
 const MX=16,MY=96;
 const g=document.getElementById('g');
 const ci=document.getElementById('color');
+const mr=document.getElementById('mirror');
 const st=document.getElementById('status');
 const px=Array.from({length:MY},()=>Array(MX).fill('#000000'));
-let drawing=false;
+let drawing=false,inFlight=false,dirty=false;
+async function flush(){
+ if(inFlight||!dirty)return;
+ inFlight=true;dirty=false;
+ st.textContent='syncing...';
+ try{
+  const url='/update'+(mr.checked?'?mirror=1':'');
+  const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(px)});
+  st.textContent=r.ok?'synced':'error '+r.status;
+ }catch(e){st.textContent='fail: '+e.message}
+ finally{inFlight=false;if(dirty)flush()}
+}
+function mark(){dirty=true;flush()}
+mr.addEventListener('change',mark);
 for(let row=0;row<MX;row++){
  for(let col=0;col<MY;col++){
   const c=document.createElement('div');
   c.className='cell';
   const my=col,mx=row;
-  const paint=()=>{px[my][mx]=ci.value;c.style.background=ci.value};
+  const paint=()=>{
+   if(px[my][mx]===ci.value)return;
+   px[my][mx]=ci.value;c.style.background=ci.value;mark();
+  };
   c.addEventListener('pointerdown',e=>{drawing=true;paint();e.preventDefault()});
   c.addEventListener('pointerenter',()=>{if(drawing)paint()});
   g.appendChild(c);
@@ -309,14 +385,20 @@ document.addEventListener('pointercancel',()=>drawing=false);
 document.getElementById('clr').onclick=()=>{
  for(const c of g.children)c.style.background='#000';
  for(let y=0;y<MY;y++)for(let x=0;x<MX;x++)px[y][x]='#000000';
+ mark();
 };
-document.getElementById('upd').onclick=async()=>{
- st.textContent='sending...';
+const txt=document.getElementById('txt');
+async function sendText(){
+ const t=txt.value.trim();
+ if(!t)return;
+ st.textContent='sending text...';
  try{
-  const r=await fetch('/update',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(px)});
-  st.textContent=r.ok?'updated':'error '+r.status;
+  const r=await fetch('/text',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:t,color:ci.value,mirror:mr.checked})});
+  st.textContent=r.ok?'text shown':'error '+r.status;
  }catch(e){st.textContent='fail: '+e.message}
-};
+}
+document.getElementById('sendTxt').onclick=sendText;
+txt.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();sendText()}});
 </script>
 </body>
 </html>)rawliteral";
@@ -384,6 +466,49 @@ void handleUpdate()
   }
 
   memcpy(leds, pending, sizeof(pending));
+  if (server.arg("mirror") == "1") applyMirror();
+  splashActive = false;
+  leds[0] = wifiIndicatorColor();
+  FastLED.show();
+  server.send(200, "application/json", "{\"status\":\"ok\"}");
+}
+
+void handleText()
+{
+  if (!server.hasArg("plain"))
+  {
+    sendError(400, "missing body");
+    return;
+  }
+  JsonDocument doc;
+  DeserializationError err = deserializeJson(doc, server.arg("plain"));
+  if (err)
+  {
+    sendError(400, err.c_str());
+    return;
+  }
+  const char *text = doc["text"].as<const char *>();
+  if (text == nullptr)
+  {
+    sendError(400, "missing 'text'");
+    return;
+  }
+  CRGB color = CRGB::Green;
+  const char *colorStr = doc["color"].as<const char *>();
+  if (colorStr != nullptr && !parseHexColor(colorStr, color))
+  {
+    sendError(400, "invalid color");
+    return;
+  }
+
+  FastLED.clear();
+  int totalH = measureString(text);
+  int yStart = (kMatrixHeight - totalH) / 2;
+  if (yStart < 0) yStart = 0;
+  int xStart = (kMatrixWidth - DIGIT_HEIGHT) / 2;
+  drawString(text, xStart, yStart, color);
+  if (doc["mirror"] | false) applyMirror();
+
   splashActive = false;
   leds[0] = wifiIndicatorColor();
   FastLED.show();
